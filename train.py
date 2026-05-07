@@ -15,8 +15,9 @@ from model import tUbeNet
 import tUbeNet_functions as tube
 from tUbeNet_classes import DataDir, DataGenerator, ImageDisplayCallback, MetricDisplayCallback, FilterDisplayCallback
 from tensorflow.keras.callbacks import ModelCheckpoint, TensorBoard
-from tUbeNet_metrics import MacroDice
+from tUbeNet_metrics import MacroDice, SkeletonRMSE
 import tensorflow as tf
+import gc
 
 def main(args):
     """Set parameters and file paths:"""
@@ -83,7 +84,8 @@ def main(args):
                       dual_output=(skeleton_available and train_skeleton))
     
     if skeleton_available and train_skeleton:
-        metrics_list = [[ MacroDice(n_classes, ignore_background=True)],['root_mean_squared_error', MacroDice(2, ignore_background=True)]]
+        metrics_list = [[ MacroDice(n_classes, ignore_background=True)],[SkeletonRMSE(), MacroDice(2, ignore_background=True)]]
+        # print (f'metrics_list:{metrics_list}')
     else:
         metrics_list = [ MacroDice(n_classes, ignore_background=True)]
 
@@ -124,7 +126,7 @@ def main(args):
     else:
         monitored_metric='loss'
     checkpoint = ModelCheckpoint(filepath, monitor=monitored_metric, verbose=1, save_weights_only=True, save_best_only=True, mode='auto')
-    tbCallback = TensorBoard(log_dir=log_dir, histogram_freq=1, write_graph=False, write_images=True)
+    tbCallback = TensorBoard(log_dir=log_dir, histogram_freq=0, write_graph=False, write_images=True, update_freq='epoch')
     imageCallback = ImageDisplayCallback(data_generator,log_dir=os.path.join(log_dir,'images')) 
     filterCallback = FilterDisplayCallback(log_dir=os.path.join(log_dir,'filters')) #experimental
     metricCallback = MetricDisplayCallback(log_dir=log_dir)
@@ -142,7 +144,7 @@ def main(args):
           'n_classes': n_classes,
           'dataset_weighting': None,
           'augment': False,
-    	  'shuffle': False,
+            	  'shuffle': False,
           'skeleton_available': skeleton_available and train_skeleton}
         
         val_generator=DataGenerator(val_dir, **vparams)
@@ -157,9 +159,33 @@ def main(args):
         history=model.fit(data_generator, epochs=n_epochs, 
                           steps_per_epoch=steps_per_epoch,
                           callbacks=[checkpoint, tbCallback, imageCallback, filterCallback, metricCallback])
-       
+           
     # SAVE MODEL
     model.save_weights(os.path.join(model_path,"{}_trained_model.weights.h5".format(date.strftime("%d%m%y"))))
+    
+    # Clean up memory fragment
+    tf.keras.backend.clear_session()
+    gc.collect()
+    
+    # Reload the weight for evaluation
+    model = tubenet.create(learning_rate=lr0, 
+                           loss=loss, 
+                           class_weights=class_weights, 
+                           metrics=metrics_list)  # Rebuild the model
+    model.load_weights(os.path.join(model_path,"{}_trained_model.weights.h5".format(date.strftime("%d%m%y"))))  # Reload the weights just save
+    
+    if val_headers is not None:
+    # Print all input parameter
+        print("=== roc_analysis arguments ===")
+        print(f"  val_dir.list_IDs: {val_dir.list_IDs}")
+        print(f"  val_dir.image_filenames: {val_dir.image_filenames}")
+        print(f"  val_dir.label_filenames: {val_dir.label_filenames}")
+        print(f"  val_dir.skeleton_filenames: {val_dir.skeleton_filenames}")
+        print(f"  volume_dims: {volume_dims}")
+        print(f"  n_classes: {n_classes}")
+        print(f"  output_path: {output_path}")
+        print(f"  predict_skeleton: {skeleton_available and train_skeleton}")
+        print("==============================")
     
     """ Plot ROC """
     # Evaluate model on validation data
