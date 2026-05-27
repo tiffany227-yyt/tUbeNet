@@ -26,6 +26,7 @@ def main(args):
     label_directory = args.label_directory
     skeleton_directory = args.skeleton_directory
     output_path = args.output_path
+    adaptive_sigma = args.adaptive_sigma
         
     #----------------------------------------------------------------------------------------------------------------------------------------------
     # Create list of image files
@@ -92,8 +93,11 @@ def main(args):
             if skeleton is not None:
                 # Create distance field from skeleton
                 # this helps the model learn by providing a smoother, larger target 
-                print(f"Creating distance field from skeleton for {output_name} with sigma={skeleton_sigma}...")
-                skeleton = tube.compute_distance_field(skeleton, labels, sigma=skeleton_sigma, chunks=chunks)
+                if adaptive_sigma:
+                    print(f"Creating distance field from skeleton for {output_name} using adaptive sigma (local vessel radius)...")
+                else:
+                    print(f"Creating distance field from skeleton for {output_name} with sigma={skeleton_sigma}...")
+                skeleton = tube.compute_distance_field(skeleton, labels, sigma=skeleton_sigma, adaptive=adaptive_sigma, chunks=chunks)
 
         # Split into test and train is val_fraction is provided, then save
         if val_fraction > 0 and labels is not None:
@@ -171,6 +175,9 @@ if __name__ == "__main__":
     parser.add_argument("--skeleton_sigma", type=float, default=2.0,
                         help="Decay parameter (sigma) for exponential distance field: exp(-distance/sigma). "
                              "Smaller values = sharper decay. Default: 2.0")
+    parser.add_argument("--adaptive_sigma", action="store_true",
+                        help="Use adaptive sigma based on local vessel radius. "
+                             "If set, --skeleton_sigma is ignored.")
                                
 
     args = parser.parse_args() 

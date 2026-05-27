@@ -21,6 +21,8 @@ from skimage.util import apply_parallel
 from skimage.metrics import hausdorff_distance
 import tifffile as tiff
 from tUbeNet_metrics import skeleton_dice
+import platform
+import json, tempfile
 
 # import tensor flow
 import tensorflow as tf
@@ -281,7 +283,7 @@ def generate_skeleton(labels, chunks=(64,64,64)):
         
     return skeleton.astype(np.uint8)
 
-def compute_distance_field(skeleton, binary_mask, sigma=2.0, chunks=(64,64,64)):
+def compute_distance_field(skeleton, binary_mask, sigma=2.0, adaptive=False, chunks=(64,64,64)):
     """
     Compute distance field from skeleton with exponential decay.
     Distance values decay exponentially from skeleton (value 1) to 5 pixels away (value ~0).
@@ -305,10 +307,19 @@ def compute_distance_field(skeleton, binary_mask, sigma=2.0, chunks=(64,64,64)):
     distance_to_skeleton = apply_parallel(distance_transform_edt, skel_inverted, chunks=chunks,
                                           depth=overlap, mode='nearest', compute=False, dtype=np.float64)
     
-    # Apply exponential decay: exp(-distance/sigma)
-    # This gives 1.0 at skeleton, decaying to ~0 at distance >> sigma
-    assert sigma > 0, "Sigma must be positive for exponential decay"
-    distance_field = da.exp(-distance_to_skeleton / sigma)
+    if not adaptive:
+        # Apply exponential decay: exp(-distance/sigma)
+        # This gives 1.0 at skeleton, decaying to ~0 at distance >> sigma
+        assert sigma > 0, "Sigma must be positive for exponential decay"
+        distance_field = da.exp(-distance_to_skeleton / sigma)
+    else:
+        # Adaptive sigma： sigma = local vessel radius
+        mask_inverted = da.logical_not(binary_mask.astype(bool))
+        vessel_radius = apply_parallel(distance_transform_edt, mask_inverted, chunks=chunks,
+                                       depth=overlap, mode='nearest', 
+                                       compute=False, dtype=np.float64)
+        vessel_radius_safe = da.where(vessel_radius > 0.5, vessel_radius, 0.5)
+        distance_field = da.exp(-distance_to_skeleton / vessel_radius_safe)
     
     # Constrain to vessel mask (set to 0 outside vessels)
     distance_field = da.where(binary_mask, distance_field, 0.0)
